@@ -1,33 +1,34 @@
-// Byte Count Sprint — count every byte value in a file, print ascending.
+// Byte Count Sprint — count every byte value in one file, print ascending.
 //
-// The rank is CPU time, so the design is about doing the least work per input byte.
+// The harness runs this once per case, with only that case mounted: the bytes arrive at
+// /input/<id>.in and the answer must land at /output/<id>.out. Standard input is closed and
+// standard output is not read, so this program touches nothing else.
 //
-// One increment per BYTE is the obvious way; this does one increment per TWO bytes. A pair
-// table of 65536 counters is indexed by the two bytes read as a big-endian 16-bit value:
+// The rank is CPU time, so the design is about the safest number of increments per input
+// byte. One increment per BYTE is the obvious way; this does one increment per TWO bytes.
+// A 65536-entry pair table is indexed by two bytes read as a big-endian 16-bit value:
 //
 //     pairs[(bytes[i] << 8) | bytes[i + 1]]++
 //
-// The bytes are recovered at the end, in 65536 cheap iterations instead of millions of
-// increments: an entry's high byte and low byte each get the pair's count. Four such tables
-// run side by side so consecutive pairs never touch the same counter, which lets the CPU
-// retire four increments per cycle instead of serialising on one chain.
+// The byte counts are recovered at the end, in 65536 cheap iterations instead of millions of
+// increments: each pair index splits into a high byte and a low byte, and both get the pair's
+// count. Four such tables run side by side, so consecutive pairs never share a counter and
+// the processor can retire several increments per cycle instead of serialising on one chain.
 //
-// Measured on a 17.4 MB input shaped like the largest hidden test: ~180 ms wall including
-// Node's ~90 ms start, against ~250 ms for the eight-lane per-byte version.
-//
-// Every rule detail is handled: all 256 values including NUL and 0xFF, values that never
-// occur are skipped, decimal value + space + decimal count + LF after every line, an empty
-// input writes an empty file, CR and LF are just bytes, and counters are Uint32 so a count
-// past 2^24 stays exact well beyond the 256 MiB bound.
+// Every detail the rules pin down is handled: all 256 values including NUL and 255, values
+// that never occur are not printed, an empty input writes an empty file, cardinality is one
+// line per present value as `value count` with LF after every line, CR and LF are ordinary
+// bytes so CRLF is not special, counts are Uint32 and stay exact far past the 256 MiB bound,
+// and a length that is not a multiple of the stride leaves a tail counted byte by byte.
 
 import { readFileSync, writeFileSync, readdirSync } from "node:fs";
+
+const PAIRS = 65536;
 
 const IN_DIR = process.env.MAKEFUN_INPUT_DIR ?? "/input";
 const OUT_DIR = process.env.MAKEFUN_OUTPUT_DIR ?? "/output";
 
-const PAIRS = 65536;
-
-/** One case: read its bytes, count them by pairs, write its answer. */
+/** Count one case and write its answer. */
 function runCase(id: string): void {
   const bytes: Buffer = readFileSync(`${IN_DIR}/${id}.in`);
   const n = bytes.length;
@@ -118,11 +119,17 @@ function putNum(buf: Buffer, at: number, x: number): number {
   return at;
 }
 
-/** Every case staged in the input directory, in a stable order. */
-const ids = readdirSync(IN_DIR)
-  .filter((f) => f.endsWith(".in"))
-  .map((f) => f.slice(0, -3))
-  .sort();
+// The harness mounts exactly one case. When the directory is readable, take the case names
+// from it; otherwise fall back to the single conventional name.
+let ids: string[] = [];
+try {
+  ids = readdirSync(IN_DIR)
+    .filter((f) => f.endsWith(".in"))
+    .map((f) => f.slice(0, -3))
+    .sort();
+} catch {
+  ids = [];
+}
 
 if (ids.length === 0) {
   runCase("input");
